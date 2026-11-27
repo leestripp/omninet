@@ -1,5 +1,6 @@
 // OmniNet Database Tests
 #include "db/Database.h"
+#include "db/UserStore.h"
 #include <iostream>
 #include <filesystem>
 
@@ -165,6 +166,33 @@ bool test_last_insert_rowid() {
     return id == 1;
 }
 
+bool test_user_store_password_verification() {
+    std::string path = "test_user_store.db";
+    if (std::filesystem::exists(path)) {
+        std::filesystem::remove(path);
+    }
+
+    Database db;
+    db.open(path);
+    UserStore users(db);
+    users.initialize();
+    const auto id = users.createUser("admin", "initial-secret");
+    const auto user = users.getById(id);
+
+    bool passed = user.has_value();
+    passed = passed && users.verify("admin", "initial-secret").has_value();
+    passed = passed && !users.verify("admin", "wrong-secret").has_value();
+    passed = passed && user && !users.needsRehash(*user);
+
+    users.updatePassword(id, "rotated-secret");
+    passed = passed && users.verify("admin", "rotated-secret").has_value();
+    passed = passed && !users.verify("admin", "initial-secret").has_value();
+
+    db.close();
+    std::filesystem::remove(path);
+    return passed;
+}
+
 int main() {
     std::cout << "Running Database tests..." << std::endl;
     
@@ -219,6 +247,14 @@ int main() {
         failed++;
     }
     
+    if (test_user_store_password_verification()) {
+        std::cout << "[PASS] UserStore password verification" << std::endl;
+        passed++;
+    } else {
+        std::cout << "[FAIL] UserStore password verification" << std::endl;
+        failed++;
+    }
+
     std::cout << std::endl;
     std::cout << "Database tests: " << passed << " passed, " << failed << " failed" << std::endl;
     

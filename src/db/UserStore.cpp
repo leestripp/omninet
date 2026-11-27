@@ -79,6 +79,9 @@ std::optional<UserStore::User> UserStore::verify(
         PasswordHasher::HashResult stored;
         stored.hash = user.passwordHash;
         stored.salt = user.passwordSalt;
+        // The users schema predates per-record KDF parameters. Both createUser
+        // and updatePassword use the hasher defaults, so verification must too.
+        stored.iterations = PasswordHasher::DEFAULT_ITERATIONS;
         
         if (!m_hasher.verify(password, stored)) {
             return std::nullopt;
@@ -185,6 +188,7 @@ bool UserStore::needsRehash(const User& user) {
     PasswordHasher::HashResult stored;
     stored.hash = user.passwordHash;
     stored.salt = user.passwordSalt;
+    stored.iterations = PasswordHasher::DEFAULT_ITERATIONS;
     return m_hasher.needsRehash(stored);
 }
 
