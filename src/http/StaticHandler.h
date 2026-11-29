@@ -25,6 +25,12 @@ public:
     
     // Handle request (returns true if file was served)
     bool handle(const Request& req, Response& resp);
+
+    // Serve a known file with normal HTTP byte-range semantics. This public
+    // entry point also covers applications that register their own /static/*
+    // route instead of using handle() directly.
+    Response serveFileResponse(const Request& req, const std::string& realPath,
+                               const std::string& urlPath);
     
     // --- Configuration ---
     

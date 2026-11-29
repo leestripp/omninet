@@ -94,6 +94,11 @@ add_executable(test_http_response
     test_http_response.cpp
 )
 
+# Static files, including browser media byte-range responses.
+add_executable(test_static_handler
+    test_static_handler.cpp
+)
+
 # Router tests (Bug #5: trailing-slash redirect regression tests)
 add_executable(test_router
     test_router.cpp
@@ -250,6 +255,11 @@ target_link_libraries(test_http_response PRIVATE
     pthread
 )
 
+target_link_libraries(test_static_handler PRIVATE
+    OmniNet
+    pthread
+)
+
 target_link_libraries(test_router PRIVATE
     OmniNet
     pthread
@@ -311,6 +321,7 @@ target_compile_features(test_async_file PRIVATE cxx_std_23)
 target_compile_features(test_http_connection PRIVATE cxx_std_23)
 target_compile_features(test_sync_http_server PRIVATE cxx_std_23)
 target_compile_features(test_http_response PRIVATE cxx_std_23)
+target_compile_features(test_static_handler PRIVATE cxx_std_23)
 
 target_compile_features(test_sse_streaming PRIVATE cxx_std_23)
 target_compile_features(test_streaming_response PRIVATE cxx_std_23)
@@ -400,6 +411,7 @@ add_test(NAME test_async_file COMMAND test_async_file)
 add_test(NAME test_http_connection COMMAND test_http_connection)
 add_test(NAME test_sync_http_server COMMAND test_sync_http_server)
 add_test(NAME test_http_response COMMAND test_http_response)
+add_test(NAME test_static_handler COMMAND test_static_handler)
 add_test(NAME test_router COMMAND test_router)
 add_test(NAME test_websocket_broadcast COMMAND test_websocket_broadcast)
 add_test(NAME test_websocket_echo COMMAND test_websocket_echo)

@@ -3,6 +3,7 @@
 #include "utils/Utils.h"
 #include "utils/Logger.h"
 
+#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -99,7 +100,7 @@ bool StaticHandler::handle(const Request& req, Response& resp) {
                 auto indexPath = fsPath / index;
                 if (std::filesystem::exists(indexPath)) {
                     Logger::instance().debugF("[StaticHandler] Found index file: %s", indexPath.string().c_str());
-                    resp = serveFile(indexPath.string(), std::string(req.path()));
+                    resp = serveFileResponse(req, indexPath.string(), std::string(req.path()));
                     return true;
                 }
             }
@@ -117,7 +118,7 @@ bool StaticHandler::handle(const Request& req, Response& resp) {
         
         if (std::filesystem::is_regular_file(fsPath)) {
             Logger::instance().debugF("[StaticHandler] Path is regular file: %s", path.c_str());
-            resp = serveFile(path, std::string(req.path()));
+            resp = serveFileResponse(req, path, std::string(req.path()));
             return true;
         }
         
@@ -207,33 +208,105 @@ std::chrono::seconds StaticHandler::cacheMaxAge() const {
 }
 
 Response StaticHandler::serveFile(const std::string& realPath, const std::string& urlPath) {
+    return serveFileResponse(Request{}, realPath, urlPath);
+}
+
+Response StaticHandler::serveFileResponse(const Request& req, const std::string& realPath,
+                                          const std::string& urlPath) {
     Response resp;
-    
+
     Logger::instance().debugF("[StaticHandler] serveFile: realPath='%s', urlPath='%s'", realPath.c_str(), urlPath.c_str());
-    
-    // Check if file exists first
+
     if (!std::filesystem::exists(realPath)) {
         Logger::instance().warnF("[StaticHandler] File does not exist: %s", realPath.c_str());
         return Response::notFound();
     }
-    
-    // Read the file
+
     try {
         auto content = Utils::readFile(realPath);
         if (!content) {
             Logger::instance().warnF("[StaticHandler] Failed to read file: %s", realPath.c_str());
             return Response::notFound();
         }
-        
+
         Logger::instance().debugF("[StaticHandler] Successfully read %zu bytes from %s", content->size(), realPath.c_str());
-        
-        auto etag = ResponseUtil::computeETag(*content);
+
+        const auto etag = ResponseUtil::computeETag(*content);
         resp.setETag(etag);
         resp.setContentType(mimeType(realPath));
-        resp.setBody(std::move(*content));
         resp.setCacheControl("max-age=" + std::to_string(m_cacheMaxAge.count()));
+        resp.setHeader("Accept-Ranges", "bytes");
         resp.setStatus(StatusCode::OK);
-        
+
+        const auto rangeHeader = req.header("Range");
+        if (rangeHeader && rangeHeader->starts_with("bytes=") && rangeHeader->find(',') == std::string_view::npos) {
+            const auto spec = rangeHeader->substr(6);
+            const auto dash = spec.find('-');
+            auto parseNumber = [](std::string_view value) -> std::optional<uint64_t> {
+                if (value.empty()) return std::nullopt;
+                uint64_t number = 0;
+                const auto result = std::from_chars(value.data(), value.data() + value.size(), number);
+                if (result.ec != std::errc{} || result.ptr != value.data() + value.size()) return std::nullopt;
+                return number;
+            };
+
+            bool malformed = dash == std::string_view::npos;
+            bool unsatisfiable = false;
+            uint64_t first = 0;
+            uint64_t last = 0;
+            const uint64_t size = content->size();
+
+            if (!malformed) {
+                const auto firstText = spec.substr(0, dash);
+                const auto lastText = spec.substr(dash + 1);
+                if (firstText.empty()) {
+                    const auto suffix = parseNumber(lastText);
+                    if (!suffix) {
+                        malformed = true;
+                    } else if (*suffix == 0 || size == 0) {
+                        unsatisfiable = true;
+                    } else {
+                        first = *suffix >= size ? 0 : size - *suffix;
+                        last = size - 1;
+                    }
+                } else {
+                    const auto requestedFirst = parseNumber(firstText);
+                    const auto requestedLast = lastText.empty() ? std::optional<uint64_t>(size - 1) : parseNumber(lastText);
+                    if (!requestedFirst || !requestedLast) {
+                        malformed = true;
+                    } else if (*requestedFirst >= size) {
+                        unsatisfiable = true;
+                    } else if (*requestedLast < *requestedFirst) {
+                        malformed = true;
+                    } else {
+                        first = *requestedFirst;
+                        last = std::min(*requestedLast, size - 1);
+                    }
+                }
+            }
+
+            // Malformed and multi-range requests are ignored as permitted by
+            // RFC 7233. A syntactically valid range beyond EOF is a real 416.
+            if (unsatisfiable) {
+                Response unsatisfied;
+                unsatisfied.setStatus(StatusCode::RANGE_NOT_SATISFIABLE);
+                unsatisfied.setHeader("Content-Range", "bytes */" + std::to_string(size));
+                unsatisfied.setHeader("Accept-Ranges", "bytes");
+                return unsatisfied;
+            }
+            if (!malformed) {
+                std::vector<uint8_t> partial(
+                    content->begin() + static_cast<std::ptrdiff_t>(first),
+                    content->begin() + static_cast<std::ptrdiff_t>(last + 1));
+                resp.setStatus(StatusCode::PARTIAL_CONTENT);
+                resp.setHeader("Content-Range", "bytes " + std::to_string(first) + "-" +
+                               std::to_string(last) + "/" + std::to_string(size));
+                resp.setBody(std::move(partial));
+                return resp;
+            }
+        }
+
+        resp.setBody(std::move(*content));
         return resp;
     } catch (const std::exception& e) {
         Logger::instance().errorF("[StaticHandler] Error serving file '%s': %s", realPath.c_str(), e.what());

@@ -548,6 +548,21 @@ server.get("/*", [&staticHandler](const Request& req, Response& resp) {
 });
 ```
 
+### Media and byte ranges
+
+`handle()` serves single byte ranges with `206 Partial Content`, exact
+`Content-Range` and `Accept-Ranges: bytes` headers, and returns `416` for an
+unsatisfiable range. Applications with a custom `/static/*` route can retain
+their own path checks and use the same implementation for a known file:
+
+```cpp
+StaticHandler staticFiles("./static");
+resp = staticFiles.serveFileResponse(req, filePath, std::string(req.path()));
+```
+
+Malformed or multiple ranges are ignored and return the complete file with
+`200 OK`, as permitted by RFC 7233.
+
 ### Configuration
 
 ```cpp
