@@ -44,3 +44,6 @@ server.key
 # Exception: keep third_party/ if you have local non-fetched dependencies
 third_party/
 *.db
+
+# Alternate build directory used when an existing CMake cache is stale.
+/build-range/
